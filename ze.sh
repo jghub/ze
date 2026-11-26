@@ -177,9 +177,9 @@ function _ze_find { ## pattern typ [dirs|files] [bflag] [cflag]
     ((${4:-0})) && zopts+=(-b)   # pass on to the nested _ze -l call
     ((${5:-0})) && zopts+=(-c)   # pass on to the nested _ze -l call
     case $2 in
+        ems)    metric='EMS score';;
         visits) metric='visit count'; zopts+=(-r);;
         recent) metric='recency'; zopts+=(-t);;
-        *)      metric='EMS score';;
     esac
     case $mode in
         # preview commands need to be /bin/sh compliant (the case ... esac is the safest solution here)
@@ -188,12 +188,12 @@ function _ze_find { ## pattern typ [dirs|files] [bflag] [cflag]
     esac
 
     if [[ ${_ZE_NO_FZF:-} ]] || ! command -v fzf > /dev/null; then
-        (set -o pipefail; _ze "${zopts[@]}" -- "$1" | cut -f2- |
+        (set -o pipefail; _ZE_DEBUG=0 _ze "${zopts[@]}" -- "$1" | cut -f2- |
             awk '{ buf[NR] = $0 } END { while (NR) print buf[NR--] }' | _ze_pick "$mode")
     else
         header="${mode%s} stack ranked by $metric"
         fzfopts=( -0 -e --no-sort --preview-window='top,19%' --header="$header" --color='header:bright-red' --preview "$preview" )
-        (set -o pipefail; _ze "${zopts[@]}" -- "$1" | cut -f2- |
+        (set -o pipefail; _ZE_DEBUG=0 _ze "${zopts[@]}" -- "$1" | cut -f2- |
             awk '{ buf[NR] = $0 } END { offs = NR+1; while (NR) print offs-NR "\t" buf[NR--] }' | SHELL=/bin/sh fzf "${fzfopts[@]}" | cut -f2-)
     fi
 }
@@ -269,9 +269,9 @@ function _ze_record { ## pathname [oldpwd] [dirs|files]
 }
 
 function _ze {
-    typeset lambda=${_ZE_LAMBDA:-8e-3}
+    typeset lambda=${_ZE_LAMBDA:-8e-3} boost=${_ZE_BOOST:-8}
 
-    typeset fnd='' opt='' typ='' mode=dirs cwd='' ufo=''
+    typeset fnd='' opt='' typ=ems mode=dirs cwd='' ufo=''
     typeset -i list=0 finder=0 digger=0 emit=0 opcode=0 cflag=0 bflag=0 Nflag=0
     typeset -a fdargs; fdargs=()
     while (($#)); do case "$1" in
@@ -342,13 +342,14 @@ function _ze {
     fi
 
     ((bflag)) && [[ $fnd && $fnd != *"$" ]] && fnd="($fnd)[^/]*$"
-    ((bflag)) || [[ -z $fnd ]] || [[ $fnd == "." ]] || typeset boost=${_ZE_BOOST:-10}  # basename-match score boost factor is 2^boost, 0 = off; compensates/undos 'boost' EMS half-lives
+    ((bflag)) || [[ -z $fnd || $fnd == "." ]] && boost=0
     typeset result
-    result=$(_ze_read "$mode" | fnd=$fnd cwd=$cwd LC_ALL='' LC_NUMERIC=C awk -v list="$list" -v typ="$typ" -v lambda="$lambda" -v boost="$boost" -F"|" '
+    result=$(_ze_read "$mode" |
+        fnd=$fnd cwd=$cwd LC_ALL='' LC_NUMERIC=C awk -v list="$list" -v typ="$typ" -v lambda="$lambda" -v boost="$boost" -v debug="${_ZE_DEBUG:-0}" -F"|" '
         BEGIN {
             hi_score = -1e300
-            boost = 2^(boost + 0); if (boost < 1) boost = 1
-            fmt = (typ == "visits" || typ == "recent") ? "%-12d\t%s\n" : "%-#12.6g\t%s\n"
+            booster = 2^(boost + 0); if (booster < 1) booster = 1   # basename-match score boost (compensates score decay over "boost" EMS half-lifes)
+            fmt = (typ == "ems") ? "%-#12.6g\t%s\n" : "%-12d\t%s\n"
             cwd  = ENVIRON["cwd"]; if (cwd != "" && cwd != "/") cwd = cwd "/"
             home = ENVIRON["HOME"]; sub(/\/+$/, "", home)  # empty if HOME=/ (this should be the root user)
             if (home != "") home = home "/"
@@ -370,13 +371,13 @@ function _ze {
                 candidate = case_sensitive ? f[1] : tolower(f[1])
                 if (candidate ~ q) {
                     pathname = f[1]
-                    if (typ == "visits") {
+                    if (typ == "ems") {
+                       ems[pathname] = score[pathname] = f[4] * exp(-lambda * (tmax - f[3]))
+                       if (booster > 1 && is_basematch(candidate)) score[pathname] *= booster
+                    } else if (typ == "visits") {
                         score[pathname] = f[2]
                     } else if (typ == "recent") {
                         score[pathname] = f[3]
-                    } else {
-                       score[pathname] = f[4] * exp(-lambda * (tmax - f[3]))
-                       if (boost > 1 && is_basematch(candidate)) score[pathname] *= boost
                     }
                     if (score[pathname] > hi_score) {
                         best_match = pathname
@@ -385,9 +386,15 @@ function _ze {
                 }
             }
             if (!best_match) exit(1)
-            if (list)
-                for (x in score) printf fmt, score[x], shortpath(x) | "LC_ALL=C sort -k1,1g -k2"
-            else print best_match
+            if (list) {
+                if (booster > 1 && typ == "ems") {
+                    for (x in score) { norm += score[x]; emsum += ems[x] }; norm /= emsum
+                    for (x in score) score[x] = score[x]/norm
+                }  
+                if (debug + 0 > 0)
+                    for (x in score) printf "%-#12.6g\t" fmt, ems[x], score[x], shortpath(x) | "LC_ALL=C sort -k2,2g -k3"
+                else for (x in score) printf fmt, score[x], shortpath(x) | "LC_ALL=C sort -k1,1g -k2"
+            } else print best_match
         }
         function is_basematch(c) { sub(/^.*\//, "", c); return (c ~ q) }
         function shortpath(p) { return (home != "" && index(p, home) == 1) ? "~" substr(p, hlen) : p }
