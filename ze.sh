@@ -171,13 +171,13 @@ function _ze_pick {  ## mode
         }'
 }
 
-function _ze_find { ## pattern typ [dirs|files] [bflag] [cflag]
-    typeset metric header mode=${3:-dirs} preview
+function _ze_find { ## pattern typ [dirs|files] [bflag] [cflag] [boost]
+    typeset metric header preview mode=${3:-dirs} boost=${6:-0}
     typeset -a fzfopts zopts; zopts=(-l)
     ((${4:-0})) && zopts+=(-b)   # pass on to the nested _ze -l call
     ((${5:-0})) && zopts+=(-c)   # pass on to the nested _ze -l call
     case $2 in
-        ems)    metric='EMS score';;
+        ems) metric='EMS score'; ((boost)) && metric+=" ($boost half-lifes basename boost)";;
         visits) metric='visit count'; zopts+=(-r);;
         recent) metric='recency'; zopts+=(-t);;
     esac
@@ -188,12 +188,12 @@ function _ze_find { ## pattern typ [dirs|files] [bflag] [cflag]
     esac
 
     if [[ ${_ZE_NO_FZF:-} ]] || ! command -v fzf > /dev/null; then
-        (set -o pipefail; _ZE_DEBUG=0 _ze "${zopts[@]}" -- "$1" | cut -f2- |
+        (set -o pipefail; _ZE_DEBUG=0 _ZE_BOOST=$boost _ze "${zopts[@]}" -- "$1" | cut -f2- |
             awk '{ buf[NR] = $0 } END { while (NR) print buf[NR--] }' | _ze_pick "$mode")
     else
         header="${mode%s} stack ranked by $metric"
         fzfopts=( -0 -e --no-sort --preview-window='top,19%' --header="$header" --color='header:bright-red' --preview "$preview" )
-        (set -o pipefail; _ZE_DEBUG=0 _ze "${zopts[@]}" -- "$1" | cut -f2- |
+        (set -o pipefail; _ZE_DEBUG=0 _ZE_BOOST=$boost _ze "${zopts[@]}" -- "$1" | cut -f2- |
             awk '{ buf[NR] = $0 } END { offs = NR+1; while (NR) print offs-NR "\t" buf[NR--] }' | SHELL=/bin/sh fzf "${fzfopts[@]}" | cut -f2-)
     fi
 }
@@ -297,6 +297,7 @@ function _ze {
     esac; (($#)) && shift; done
     [[ $ufo ]] && { printf 'ze: unknown options:%s\n' "$ufo" >&2; return 2; }
 
+    ((bflag)) || [[ -z $fnd || $fnd == "." ]] && boost=0
     if ((digger || finder)); then
         # NOTE TO SELF: the "${fdargs[@]+"${fdargs[@]}"}" construct below is required for 'set -u'
         # safety under mksh specifically: mksh treats a zero-element array (even one explicitly
@@ -307,7 +308,7 @@ function _ze {
         # be passed to _ze_dig. This is only a non-issue because that arg will then be ignored in
         # the 'fd' call.
         ((digger)) && fnd=$(_ze_dig "$mode" "${fdargs[@]+"${fdargs[@]}"}")
-        ((finder)) && fnd=$(_ze_find "$fnd" "$typ" "$mode" "$bflag" "$cflag")
+        ((finder)) && fnd=$(_ze_find "$fnd" "$typ" "$mode" "$bflag" "$cflag" "$boost")
         [[ $fnd ]] && fnd=${fnd/#\~/$HOME} || return 1
         ((emit)) && { printf '%s\n' "$fnd"; return; }
     fi
@@ -342,13 +343,12 @@ function _ze {
     fi
 
     ((bflag)) && [[ $fnd && $fnd != *"$" ]] && fnd="($fnd)[^/]*$"
-    ((bflag)) || [[ -z $fnd || $fnd == "." ]] && boost=0
     typeset result
     result=$(_ze_read "$mode" |
         fnd=$fnd cwd=$cwd LC_ALL='' LC_NUMERIC=C awk -v list="$list" -v typ="$typ" -v lambda="$lambda" -v boost="$boost" -v debug="${_ZE_DEBUG:-0}" -F"|" '
         BEGIN {
             hi_score = -1e300
-            booster = 2^(boost + 0); if (booster < 1) booster = 1   # basename-match score boost (compensates score decay over "boost" EMS half-lifes)
+            booster = 2^(boost + 0); if (booster < 1) booster = 1   # compensate score decay of basename matches over "boost" EMS half-lifes
             fmt = (typ == "ems") ? "%-#12.6g\t%s\n" : "%-12d\t%s\n"
             cwd  = ENVIRON["cwd"]; if (cwd != "" && cwd != "/") cwd = cwd "/"
             home = ENVIRON["HOME"]; sub(/\/+$/, "", home)  # empty if HOME=/ (this should be the root user)
