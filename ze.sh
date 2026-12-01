@@ -391,7 +391,7 @@ function _ze {
                     for (x in score) { norm += score[x]; emsum += ems[x] }; norm /= emsum
                     for (x in score) score[x] = score[x]/norm
                 }  
-                if (debug + 0 > 0)
+                if (debug + 0 > 0 && typ == "ems")
                     for (x in score) printf "%-#12.6g\t" fmt, ems[x], score[x], shortpath(x) | "LC_ALL=C sort -k2,2g -k3"
                 else for (x in score) printf fmt, score[x], shortpath(x) | "LC_ALL=C sort -k1,1g -k2"
             } else print best_match
