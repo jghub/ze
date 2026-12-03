@@ -188,12 +188,12 @@ function _ze_find { ## pattern typ [dirs|files] [bflag] [cflag] [boost]
     esac
 
     if [[ ${_ZE_NO_FZF:-} ]] || ! command -v fzf > /dev/null; then
-        (set -o pipefail; _ZE_DEBUG=0 _ZE_BOOST=$boost _ze "${zopts[@]}" -- "$1" | cut -f2- |
+        (set -o pipefail; _ZE_BOOST=$boost _ze "${zopts[@]}" -- "$1" | cut -f2- |
             awk '{ buf[NR] = $0 } END { while (NR) print buf[NR--] }' | _ze_pick "$mode")
     else
         header="${mode%s} stack ranked by $metric"
         fzfopts=( -0 -e --no-sort --preview-window='top,19%' --header="$header" --color='header:bright-red' --preview "$preview" )
-        (set -o pipefail; _ZE_DEBUG=0 _ZE_BOOST=$boost _ze "${zopts[@]}" -- "$1" | cut -f2- |
+        (set -o pipefail; _ZE_BOOST=$boost _ze "${zopts[@]}" -- "$1" | cut -f2- |
             awk '{ buf[NR] = $0 } END { offs = NR+1; while (NR) print offs-NR "\t" buf[NR--] }' | SHELL=/bin/sh fzf "${fzfopts[@]}" | cut -f2-)
     fi
 }
@@ -289,6 +289,7 @@ function _ze {
                 p) opcode=2; mode=files;;
                 r) typ="visits";;
                 t) typ="recent";;
+                L) list=2;;
                 N) Nflag=1;;  # for internal use in zex.sh only (no-action flag: print, but do not act)
                 V) typeset ze_version="ze v4.1.4"; printf '%s\n' "$ze_version"; return;;
                 *) ufo+=" -${opt:0:1}";;
@@ -315,7 +316,7 @@ function _ze {
 
     if ((cflag)); then  # restrict matches to the subtree below the current directory
         [[ ${_ZE_RESOLVE_SYMLINKS:-} ]] && cwd=$(command pwd -P 2>/dev/null) || cwd=$PWD
-        [[ $fnd ]] || list=1  # if bare -c with no args, just list
+        [[ $fnd ]] || list=1  # if bare -c with no args, treat as 'ze -cl'
     fi
 
     if ((!list && !emit)); then
@@ -345,7 +346,7 @@ function _ze {
     ((bflag)) && [[ $fnd && $fnd != *"$" ]] && fnd="($fnd)[^/]*$"
     typeset result
     result=$(_ze_read "$mode" |
-        fnd=$fnd cwd=$cwd LC_ALL='' LC_NUMERIC=C awk -v list="$list" -v typ="$typ" -v lambda="$lambda" -v boost="$boost" -v debug="${_ZE_DEBUG:-0}" -F"|" '
+        fnd=$fnd cwd=$cwd LC_ALL='' LC_NUMERIC=C awk -v list="$list" -v typ="$typ" -v lambda="$lambda" -v boost="$boost" -F"|" '
         BEGIN {
             hi_score = -1e300
             booster = 2^(boost + 0); if (booster < 1) booster = 1   # compensate score decay of basename matches over "boost" EMS half-lifes
@@ -388,10 +389,10 @@ function _ze {
             if (!best_match) exit(1)
             if (list) {
                 if (booster > 1 && typ == "ems") {
-                    for (x in score) { norm += score[x]; emsum += ems[x] }; norm /= emsum
-                    for (x in score) score[x] = score[x]/norm
+                    for (x in score) { scsum += score[x]; emsum += ems[x] }
+                    for (x in score) score[x] /= scsum/emsum
                 }  
-                if (debug + 0 > 0 && typ == "ems")
+                if (list == 2 && typ == "ems")
                     for (x in score) printf "%-#12.6g\t" fmt, ems[x], score[x], shortpath(x) | "LC_ALL=C sort -k2,2g -k3"
                 else for (x in score) printf fmt, score[x], shortpath(x) | "LC_ALL=C sort -k1,1g -k2"
             } else print best_match
