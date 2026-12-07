@@ -1,5 +1,14 @@
 # ze.sh: Changelog
 
+## v4.1.5 (2026-12-07)
+* **hardening against non-default IFS**: `ze -o`/`ze -p` no longer fail when
+the user's shell has a non-default `IFS` (e.g. `IFS=$'\n'`). The respective
+command (`_ZE_OPEN`, `_ZE_PAGER`, `VISUAL`, `EDITOR`, `PAGER`) is split into words
+using a function-local default `IFS`, so a value such as `less -NRS` is never
+treated as a single command name. Furthermore, quote `$fdex` in `_ze_dig` and
+`$?` in `_ze_init` so that even very unusual choices like `IFS=f` cannot affect
+them.
+
 ## v4.1.4 (2026-11-19)
 * **Search**: fix handling of `-` as an additional search term (e.g. `ze foo -`).
 
