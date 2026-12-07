@@ -57,7 +57,7 @@ function _ze_init {
                 }' "$datafile" | LC_ALL=C sort -t'|' -k5,5g -k1,1 | awk -F'|' -v nprune="$nprune" '
                         BEGIN { OFS = FS; OFMT = "%.17g" } NR > nprune { print $1, $2, $3, $4 }' >| "$tempfile"
         )
-        _ze_commit $? "$tempfile" "$mode" || return
+        _ze_commit "$?" "$tempfile" "$mode" || return
     done
 }
 
@@ -154,6 +154,7 @@ function _ze_open {  ## origname opcode
     esac
     command -v "${opcmd%% *}" >/dev/null 2>&1 || opcmd=$lastchoice
     [[ ${ZSH_VERSION:-} ]] && setopt local_options sh_word_split  # word splitting of $opcmd has to work in zsh, too
+    typeset IFS=$' \t\n'    # ensure standard IFS locally for correct word splitting of $opcmd independent of user's IFS
     $opcmd "$pathname"
 }
 
@@ -224,11 +225,11 @@ function _ze_dig { ## dirs|files [fdopts_and_args]
     # shellcheck disable=SC2124 # this scalar assignment ensures join by single space independent of IFS
     typeset argstring="${fdargs[@]}"
     if [[ ${_ZE_NO_FZF:-} ]] || ! command -v fzf > /dev/null; then
-        (set -o pipefail; $fdex "${fdargs[@]}" | LC_ALL=C "${filter[@]}" | LC_ALL=C sort | _ze_pick "$mode")
+        (set -o pipefail; "$fdex" "${fdargs[@]}" | LC_ALL=C "${filter[@]}" | LC_ALL=C sort | _ze_pick "$mode")
     else
         typeset -a fzfopts
         fzfopts=( -0 -e --no-sort --preview-window='top,19%' --header="$fdex $argstring" --color='header:bright-red' --preview "$preview" )
-        (set -o pipefail; $fdex "${fdargs[@]}" | LC_ALL=C "${filter[@]}" | LC_ALL=C sort | nl | SHELL=/bin/sh fzf "${fzfopts[@]}" | cut -f2-)
+        (set -o pipefail; "$fdex" "${fdargs[@]}" | LC_ALL=C "${filter[@]}" | LC_ALL=C sort | nl | SHELL=/bin/sh fzf "${fzfopts[@]}" | cut -f2-)
     fi
 }
 
@@ -265,7 +266,7 @@ function _ze_record { ## pathname [oldpwd] [dirs|files]
         }
         END { print pathname, visits + 1, tmax + 1, score * exp(-lambda * (tmax + 1 - ticks)) + 1 }
     ' "$datafile" >| "$tempfile"
-    _ze_commit $? "$tempfile" "$mode"
+    _ze_commit "$?" "$tempfile" "$mode"
 }
 
 function _ze {
@@ -314,7 +315,7 @@ function _ze {
 
     if ((cflag)); then  # restrict matches to the subtree below the current directory
         [[ ${_ZE_RESOLVE_SYMLINKS:-} ]] && cwd=$(command pwd -P 2>/dev/null) || cwd=$PWD
-        [[ $fnd ]] || list=1  # if bare -c with no args, just list
+        [[ $fnd ]] || list=1  # if bare -c with no args, treat as 'ze -cl'
     fi
 
     if ((!list && !emit)); then
